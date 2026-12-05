@@ -1,5 +1,31 @@
 # DEFA Balancer Relay for Home Assistant
 
+## Why this relay is needed
+
+The DEFA Balancer and Home Assistant are located on different VLANs.
+
+The DEFA Balancer integration depends on multicast network traffic. Multicast
+traffic is normally limited to the local VLAN and is therefore not automatically
+forwarded from the DEFA VLAN to the Home Assistant VLAN.
+
+This relay solves the problem by:
+
+1. Listening for DEFA Balancer multicast packets on the DEFA VLAN.
+2. Receiving packets from multicast group `234.222.250.1` on UDP port `57082`.
+3. Forwarding valid packets as unicast traffic to Home Assistant.
+4. Allowing the DEFA Balancer integration in Home Assistant to receive the
+   required network packets even though Home Assistant is on another VLAN.
+
+In this installation:
+
+- DEFA relay address: `192.168.40.111`
+- Home Assistant address: `192.168.59.111`
+- DEFA multicast group: `234.222.250.1`
+- DEFA multicast port: `57082`
+
+The relay does not replace the DEFA Balancer integration. It only transports
+the required DEFA network packets between the VLANs.
+
 A Python service that receives multicast packets from a DEFA Balancer network
 and forwards them as unicast packets to Home Assistant.
 
