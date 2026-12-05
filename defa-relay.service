@@ -1,19 +1,34 @@
 [Unit]
-Description=DEFA Balancer multicast to unicast relay
+Description=DEFA Balancer multicast-to-unicast relay
+Documentation=https://github.com/swepan/ha-defa-relay
 Wants=network-online.target
 After=network-online.target
 
 [Service]
-ExecStartPre=/bin/sh -c 'until ip -4 addr show dev eth0 | grep -q "192.168.40.111/"; do sleep 2; done'
-
 Type=simple
+User=root
 WorkingDirectory=/root/defa-relay
 EnvironmentFile=/root/defa-relay/defa.cfg
+
+ExecStartPre=/bin/sh -c 'until ip -4 addr show dev eth0 | grep -q "192.168.40.111/"; do sleep 2; done'
 ExecStart=/usr/bin/python3 /root/defa-relay/defa_relay.py
-Restart=always
+
+Restart=on-failure
 RestartSec=5
-User=root
+TimeoutStopSec=15
+
+# Moderate hardening suitable for an LXC container
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=read-only
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+
+# Only permit normal local and IP network sockets
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 
 [Install]
 WantedBy=multi-user.target
-
