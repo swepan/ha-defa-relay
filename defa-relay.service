@@ -1,0 +1,19 @@
+[Unit]
+Description=DEFA Balancer multicast to unicast relay
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStartPre=/bin/sh -c 'until ip -4 addr show dev eth0 | grep -q "192.168.40.111/"; do sleep 2; done'
+
+Type=simple
+WorkingDirectory=/root/defa-relay
+EnvironmentFile=/root/defa-relay/defa.cfg
+ExecStart=/usr/bin/python3 /root/defa-relay/defa_relay.py
+Restart=always
+RestartSec=5
+User=root
+
+[Install]
+WantedBy=multi-user.target
+
