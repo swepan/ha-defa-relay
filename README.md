@@ -7,9 +7,9 @@ network and forwards valid packets as unicast traffic to Home Assistant.
 
 The DEFA Balancer and Home Assistant are located on different VLANs.
 
-The DEFA Balancer integration depends on multicast network traffic. Multicast
-traffic is normally limited to the local VLAN and is not automatically
-forwarded between the DEFA VLAN and the Home Assistant VLAN.
+The Home Assistant DEFA Balancer integration depends on multicast network
+traffic. Multicast traffic is normally limited to the local VLAN and is not
+automatically forwarded between the DEFA VLAN and the Home Assistant VLAN.
 
 This relay solves the problem by:
 
@@ -21,88 +21,115 @@ This relay solves the problem by:
    configured timeout.
 
 The relay does not replace the DEFA Balancer integration in Home Assistant.
-It only transports the required network packets between the VLANs.
+It transports the required network packets between the VLANs.
 
 ## Network flow
 
 ```text
 DEFA Balancer
-     |
-     | Multicast UDP 234.222.250.1:57082
-     v
-DEFA relay 192.168.40.111
-     |
-     | Unicast UDP 192.168.59.111:57082
-     v
+      |
+      | Multicast UDP 234.222.250.1:57082
+      v
+DEFA relay
+192.168.40.111
+      |
+      | Inter-VLAN firewall
+      | Unicast UDP 57082
+      v
 Home Assistant
-     |
-     v
+192.168.59.111
+      |
+      v
 DEFA Balancer integration
 ```
 
-## Current installation
+## Current network configuration
 
-| Component | Address or value |
+| Setting | Value |
 |---|---|
-| DEFA relay | `192.168.40.111` |
-| Home Assistant | `192.168.59.111` |
-| Multicast group | `234.222.250.1` |
+| DEFA relay IP | `192.168.40.111` |
+| Home Assistant IP | `192.168.59.111` |
+| DEFA multicast group | `234.222.250.1` |
 | UDP port | `57082` |
 | Expected packet length | `54` bytes |
 | Packet timeout | `10` seconds |
-| Network interface | `eth0` |
+| Relay network interface | `eth0` |
 
-Adjust these values for another network environment.
+Change these values when using the relay in another network environment.
+
+## Firewall and inter-VLAN routing
+
+A firewall or router provides routing between the DEFA relay VLAN and the
+Home Assistant VLAN.
+
+The following firewall rule is required:
+
+```text
+Source:      192.168.40.111
+Destination: 192.168.59.111
+Protocol:    UDP
+Port:        57082
+Action:      Allow
+```
+
+In short:
+
+```text
+192.168.40.111 -> 192.168.59.111, UDP 57082
+```
+
+Only the relay IP needs permission to send the forwarded UDP traffic to the
+Home Assistant IP. It is not necessary to allow the entire DEFA VLAN to reach
+Home Assistant.
+
+The firewall must also provide a valid route between the relay VLAN and the
+Home Assistant VLAN.
 
 ## Repository files
 
-- `defa_relay.py` - Python multicast-to-unicast relay
-- `defa-relay.service` - systemd service definition
-- `defa.cfg.example` - Example configuration
-- `defa.cfg` - Active local configuration, excluded from Git
-- `.gitignore` - Files that must not be committed
-- `README.md` - Installation and operation documentation
+```text
+defa_relay.py       Python multicast-to-unicast relay
+defa-relay.service  systemd service definition
+defa.cfg.example    Example configuration
+defa.cfg            Active local configuration, excluded from Git
+README.md           Installation and operation documentation
+.gitignore          Files excluded from Git
+```
 
-The following local files are excluded from Git:
-
-- `defa.cfg`
-- Python cache files
-- Backup files
-- Temporary files
+Local configuration, Python cache files, backup files, and temporary files are
+excluded from Git.
 
 ## Requirements
 
-- Debian or another systemd-based Linux distribution
+- A Debian-based or other systemd-based Linux environment
 - Python 3
 - `iproute2`
 - Connection to the DEFA VLAN
-- Routed access from the relay to the Home Assistant VLAN
+- Routed access from the relay VLAN to the Home Assistant VLAN
+- Firewall permission from the relay IP to Home Assistant over UDP port `57082`
 - Home Assistant with the DEFA Balancer integration
 - Network interface named `eth0`, unless the service is adjusted
 
-This installation runs in a dedicated Proxmox LXC container.
-
-An unprivileged LXC container is recommended when compatible with the local
-Proxmox configuration.
+The current installation runs in a dedicated Proxmox LXC container.
 
 ## Installation
 
-Clone the repository:
+### 1. Clone the repository
 
 ```bash
 cd /root
 git clone https://github.com/swepan/ha-defa-relay.git
-cd ha-defa-relay
+cd /root/ha-defa-relay
 ```
 
-Install the required packages:
+### 2. Install required packages
 
 ```bash
 apt update
 apt install -y python3 iproute2
 ```
 
-Create the active configuration:
+### 3. Create the active configuration
 
 ```bash
 cp defa.cfg.example defa.cfg
@@ -125,30 +152,26 @@ Change the IP addresses and other values to match the local network.
 
 ## Check the network interface
 
-Display the available interfaces and addresses:
+Display the available IPv4 interfaces and addresses:
 
 ```bash
 ip -br -4 addr
 ```
 
-The current service waits until this address is available on `eth0`:
+The current service waits until `192.168.40.111` is available on `eth0`.
 
-```text
-192.168.40.111
-```
-
-If the interface is not named `eth0`, or the relay uses another IP address,
-update `ExecStartPre` in `defa-relay.service`.
-
-Current check:
+The startup check in `defa-relay.service` is:
 
 ```ini
 ExecStartPre=/bin/sh -c 'until ip -4 addr show dev eth0 | grep -q "192.168.40.111/"; do sleep 2; done'
 ```
 
+If the relay uses another interface name or IP address, update this line before
+installing the service.
+
 ## Install the systemd service
 
-Validate the service file:
+Validate the service definition:
 
 ```bash
 systemd-analyze verify /root/ha-defa-relay/defa-relay.service
@@ -169,6 +192,25 @@ systemctl daemon-reload
 systemctl enable --now defa-relay.service
 ```
 
+Wait a few seconds and check the result:
+
+```bash
+sleep 3
+systemctl status defa-relay.service --no-pager -l
+```
+
+A working installation should show:
+
+```text
+Active: active (running)
+```
+
+The startup check should show:
+
+```text
+ExecStartPre=... status=0/SUCCESS
+```
+
 ## Service hardening
 
 The service uses moderate systemd hardening suitable for the dedicated LXC
@@ -187,16 +229,16 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 ```
 
 `AF_NETLINK` is required because the `ip` command in `ExecStartPre` queries
-network-interface information through the Linux Netlink interface.
+network-interface information using the Linux Netlink interface.
 
-Do not remove `AF_NETLINK` while the service uses the current `ip` command.
-Without it, the service remains in `activating (start-pre)` and reports:
+Do not remove `AF_NETLINK` while using the current startup check. Without it,
+the service may remain in `activating (start-pre)` and log:
 
 ```text
 Cannot open netlink socket: Address family not supported by protocol
 ```
 
-## File permissions
+## Recommended file permissions
 
 Apply the intended local permissions:
 
@@ -211,33 +253,65 @@ chmod 0644 /root/ha-defa-relay/README.md
 chmod 0644 /root/ha-defa-relay/.gitignore
 ```
 
-## Check service status
+## Service management
+
+### Check status
 
 ```bash
 systemctl status defa-relay.service --no-pager -l
 ```
 
-A working service should show:
+### Restart
 
-```text
-Active: active (running)
+```bash
+systemctl restart defa-relay.service
 ```
 
-The startup check should show:
+### Stop
 
-```text
-ExecStartPre=... status=0/SUCCESS
+```bash
+systemctl stop defa-relay.service
 ```
 
-## View logs
+### Start
 
-Show the latest 20 entries:
+```bash
+systemctl start defa-relay.service
+```
+
+### Check whether it is active
+
+```bash
+systemctl is-active defa-relay.service
+```
+
+Expected result:
+
+```text
+active
+```
+
+### Confirm the running process
+
+```bash
+ps -ef | grep '[d]efa_relay.py'
+```
+
+The expected program path is:
+
+```text
+/usr/bin/python3 /root/ha-defa-relay/defa_relay.py
+```
+
+## Logs
+
+Show the latest 20 service messages:
 
 ```bash
 journalctl -u defa-relay.service -n 20 --no-pager
 ```
 
-Show entries from the current boot:
+Show messages from the current boot:
 
 ```bash
 journalctl -u defa-relay.service -b --no-pager
@@ -249,7 +323,7 @@ Follow new messages:
 journalctl -u defa-relay.service -f
 ```
 
-Exit the live log with `Ctrl+C`.
+Exit the live log using `Ctrl+C`.
 
 Normal startup messages look like:
 
@@ -259,59 +333,39 @@ Forwarding packets from 234.222.250.1:57082 to 192.168.59.111:57082
 ```
 
 The service does not necessarily log every forwarded packet. A quiet live log
-does not mean that the service has stopped.
-
-## Restart the service
-
-```bash
-systemctl restart defa-relay.service
-systemctl status defa-relay.service --no-pager -l
-```
-
-## Stop the service
-
-```bash
-systemctl stop defa-relay.service
-```
-
-## Confirm the running process
-
-```bash
-ps -ef | grep '[d]efa_relay.py'
-```
-
-## Validate systemd security settings
-
-```bash
-systemd-analyze security defa-relay.service
-```
-
-The security score is informational. Do not enable restrictions that prevent
-the required multicast listener, unicast forwarding, or interface check.
+does not by itself mean that the relay has stopped.
 
 ## Update an existing installation
 
-Pull the latest repository changes:
+Pull the latest changes:
 
 ```bash
 cd /root/ha-defa-relay
 git pull
 ```
 
-Install an updated service file:
+Validate and install the updated service:
 
 ```bash
+systemd-analyze verify \
+  /root/ha-defa-relay/defa-relay.service
+
 install -o root -g root -m 0644 \
   /root/ha-defa-relay/defa-relay.service \
   /etc/systemd/system/defa-relay.service
+```
 
-systemd-analyze verify /etc/systemd/system/defa-relay.service
+Reload and restart:
+
+```bash
 systemctl daemon-reload
 systemctl restart defa-relay.service
+
+sleep 3
 systemctl status defa-relay.service --no-pager -l
 ```
 
-The local `defa.cfg` is not replaced by `git pull` because it is excluded from
+The active `defa.cfg` is not replaced by `git pull` because it is excluded from
 Git.
 
 ## Update the GitHub repository
@@ -334,7 +388,7 @@ git add README.md
 git add .gitignore
 ```
 
-Review the staged content:
+Review exactly what will be committed:
 
 ```bash
 git diff --cached
@@ -347,16 +401,19 @@ git commit -m "Update DEFA relay"
 git push
 ```
 
-## Security notes
+Do not commit `defa.cfg`.
 
-- The active `defa.cfg` is excluded from Git.
-- Do not commit passwords, tokens, API keys, or credentials.
-- Review `git status` and `git diff --cached` before every commit.
-- Restrict SSH access to the management network.
-- Use the Proxmox firewall to limit unnecessary container traffic.
-- Keep the LXC container and Proxmox host updated.
-- Use an unprivileged LXC container when compatible with the installation.
-- Back up the container through Proxmox.
+## Validate service hardening
+
+Display systemd's service-security analysis:
+
+```bash
+systemd-analyze security defa-relay.service
+```
+
+The result is informational. Additional restrictions should not be enabled
+without testing that multicast reception, unicast forwarding, and the network
+interface startup check still work.
 
 ## Troubleshooting
 
@@ -371,13 +428,14 @@ ip -br -4 addr
 Check the startup command:
 
 ```bash
-grep '^ExecStartPre=' /etc/systemd/system/defa-relay.service
+grep '^ExecStartPre=' \
+  /etc/systemd/system/defa-relay.service
 ```
 
-Make sure:
+Confirm that:
 
 - The interface is named `eth0`.
-- `192.168.40.111` is assigned to the interface.
+- `192.168.40.111` is assigned to `eth0`.
 - `AF_NETLINK` is included in `RestrictAddressFamilies`.
 
 ### Netlink address-family error
@@ -388,7 +446,7 @@ If the log contains:
 Cannot open netlink socket: Address family not supported by protocol
 ```
 
-confirm the service includes:
+confirm that the service contains:
 
 ```ini
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
@@ -401,15 +459,16 @@ systemctl daemon-reload
 systemctl restart defa-relay.service
 ```
 
-### Service runs but Home Assistant receives no data
+### Relay starts but Home Assistant receives no data
 
-Check:
+Verify the following:
 
 1. The relay has joined multicast group `234.222.250.1`.
-2. The DEFA VLAN permits the relay to receive multicast UDP port `57082`.
-3. The relay can route to `192.168.59.111`.
-4. Firewall rules allow UDP port `57082` toward Home Assistant.
-5. The configured packet length matches the DEFA packets.
+2. The DEFA VLAN allows the relay to receive UDP port `57082`.
+3. The relay has a route to `192.168.59.111`.
+4. The inter-VLAN firewall allows:
+   `192.168.40.111 -> 192.168.59.111, UDP 57082`.
+5. `EXPECTED_PACKET_LENGTH` matches the received DEFA packets.
 6. The DEFA Balancer integration is configured in Home Assistant.
 
 Check current logs:
@@ -428,7 +487,30 @@ diff -u \
 
 No output means the files are identical.
 
+### Confirm that the active configuration is excluded from Git
+
+```bash
+cd /root/ha-defa-relay
+git check-ignore -v defa.cfg
+```
+
+Check all ignored files:
+
+```bash
+git status --short --ignored
+```
+
+## Security notes
+
+- The active `defa.cfg` is excluded from Git.
+- Do not commit passwords, tokens, API keys, or credentials.
+- Review `git status` and `git diff --cached` before every commit.
+- Restrict SSH access to the management network.
+- Limit inter-VLAN traffic to the required relay-to-Home-Assistant rule.
+- Keep the LXC container and Proxmox host updated.
+- Use an unprivileged LXC container when compatible with the installation.
+- Back up the container through Proxmox.
+
 ## License
 
-No license has currently been specified. Add a license file before encouraging
-third-party redistribution or modification.
+No license has currently been specified.
