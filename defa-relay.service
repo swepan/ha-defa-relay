@@ -1,6 +1,5 @@
 [Unit]
 Description=DEFA Balancer multicast-to-unicast relay
-Documentation=https://github.com/swepan/ha-defa-relay
 Wants=network-online.target
 After=network-online.target
 
